@@ -1,6 +1,8 @@
 # Concepts
 
-The core ideas behind SpecGit:
+The core ideas behind SpecGit and how they fit together. For practical usage see [Getting Started](Getting-Started); for commands see the [CLI Reference](CLI-Reference).
+
+## Philosophy
 
 ```text
 evidence not assertion   — acceptance is derived from git, PR, and CI facts
@@ -8,41 +10,63 @@ fail-closed not hopeful  — anything unverifiable is "unknown", never "accepted
 git is the contract      — the branch, the PR, and the checks are the deliverable
 ```
 
-SpecGit does not manage plans, specs, or task lists. By the time it looks at your work, the work already exists as a branch, issues, a pull request, and CI checks. Its only job is to verify — from real evidence — that the delivery is complete.
+SpecGit does not manage plans, specs, or task lists. By the time SpecGit looks at your work, the work already exists as a branch, issues, a pull request, and CI checks. SpecGit's only job is to verify — from real evidence — that the delivery is complete. A checklist that says "done" is not evidence; a green required check on the PR head commit is.
 
-## The three-tier file model
+## The delivery binding aggregate
 
-SpecGit's entire footprint is three tiers of files:
+Every delivery is one aggregate, declared in a single record file (`.specgit.yaml`) plus the facts it points at:
 
-| Tier | Files | Committed? |
+| Part | What it is | Where it lives |
 | --- | --- | --- |
-| **Authoritative** | `spec_git/policy.yaml` (required checks, created by `init`), `.specgit.yaml` (this delivery's binding, created by `issue`), optional `spec_git/providers.yaml` (declared GitLab host) | Yes |
-| **Derived harness** | `.github/workflows/specgit-accept.yml` (the `SpecGit Acceptance` job) and the managed block in `AGENTS.md`/`CLAUDE.md` — regenerate with `init --force`, never hand-edit | Yes |
-| **Local integration** | Guard hooks (`.git/hooks/pre-push`, `.opencode/hooks/*`) and `setup` entry points — agent conveniences, merged non-destructively, never acceptance inputs | Your choice |
+| Delivery | A kebab-case id for the work (`add-login-flow`) | record |
+| Execution context | Where the work happens: a branch, or a linked worktree plus its branch | live git |
+| Issues | 1..N forge issue numbers the delivery closes | record → forge |
+| Pull request | Exactly one PR (or MR) that merges the delivery | record → forge |
+| Required checks | CI check names that must pass at the PR head | policy → forge |
 
-No artifact folders, no caches, no global stores. Verdicts are never persisted — they are computed on every run, so nothing can lie about itself.
+The record declares; git and the forge substantiate. Acceptance means every part was verified against the real thing.
 
-## The delivery binding
+**One PR may close N issues.** `issues` is a list: a single PR can close any number of issues (`Closes #123`, `Fixes #124`, …). Every bound issue must be closed by the PR's closing references — acceptance fails with the missing numbers listed if even one is absent.
 
-Every delivery is one aggregate, declared in the record file `.specgit.yaml`:
+## Issue granularity: one issue = one WHY
 
-| Part | What it is |
-| --- | --- |
-| Delivery | A kebab-case id (`add-login-flow`) |
-| Execution context | A branch, or a linked worktree plus its branch — always resolved from **live git** at evaluation time |
-| Issues | 1..N forge issue numbers the delivery closes |
-| Pull request | Exactly one PR (or MR) that merges the delivery |
-| Required checks | CI check names that must pass at the PR head (from the policy) |
+One issue = one independently verifiable WHY. If a deliverable cannot be verified on its own evidence, split it before binding. One delivery binds N issues to one PR that closes them all — but each issue must stand alone as a verifiable reason for the work.
 
-One PR may close N issues (`Closes #123`, `Fixes #124`, …). Every bound issue must be closed by the PR's closing references — missing any one fails acceptance with the missing numbers listed.
+## Execution context: branch or worktree
 
-## One issue = one independently verifiable WHY
+The execution context is **resolved from live git at evaluation time** — never passed as a flag, never taken from the record alone.
 
-The unit of scope is the issue: each one must be verifiable on its own evidence. If a deliverable cannot be verified on its own, split it before binding. One delivery binds N issues to one PR that closes them all.
+- `kind: branch` — the record names a branch. Any checkout currently on that branch satisfies it.
+- `kind: worktree` — the record names a portable **label** plus a branch. The current checkout must be a linked worktree whose label resolves (via `git worktree list`) to that branch.
 
-## Fail-closed acceptance
+If HEAD is detached, the live branch disagrees with the record, or the worktree label does not resolve, context gates fail with precise codes. There is no "trust me" mode.
 
-Delivery states — `unbound`, `draft`, `bound`, `accepted`, `rejected`, `unknown` — are computed on every invocation, never stored. Evaluation runs eleven gates in order, from cheapest local facts to live forge evidence:
+## The three file tiers
+
+```text
+repo root/
+├── spec_git/
+│   ├── policy.yaml      # required_checks — shared by every delivery
+│   └── providers.yaml   # optional platform declaration (declared GitLab host)
+└── .specgit.yaml        # this delivery's binding — committed on the delivery branch
+```
+
+| Tier | Files | Regeneration / lifecycle |
+| --- | --- | --- |
+| **Authoritative** | `spec_git/policy.yaml`, `.specgit.yaml`, `spec_git/providers.yaml` | Hand-owned; versioned like code |
+| **Derived harness** | `.github/workflows/specgit-accept.yml`, managed `AGENTS.md`/`CLAUDE.md` block | Regenerate with `specgit init --force`; never hand-edit |
+| **Local integration** | Guard hooks, `setup` entry points | Agent conveniences, merged non-destructively, never acceptance inputs |
+
+- **Policy** (`spec_git/policy.yaml`): the project-level contract — the list of CI check names every delivery must pass. Created by `specgit init`.
+- **Record** (`.specgit.yaml`): the delivery-level binding. Written by `specgit issue` (script alias: `bind`), removed by `specgit unbind`. Unknown keys are preserved on rewrite.
+
+No other state exists. No artifact directories, no caches, no global stores. Root discovery is `git rev-parse --show-toplevel` — SpecGit runs only inside a git repository, at its root.
+
+## Acceptance is derived, never stored
+
+Delivery states — `unbound`, `draft`, `bound`, `accepted`, `rejected`, `unknown` — are **computed on every invocation**. Nothing is persisted, so a state can never drift from reality.
+
+Evaluation runs eleven gates in order, from cheapest local facts to live forge evidence:
 
 1. Record present and valid
 2. Policy present and valid
@@ -51,91 +75,34 @@ Delivery states — `unbound`, `draft`, `bound`, `accepted`, `rejected`, `unknow
 5. Origin resolves to a forge repository
 6. Provider reachable and authenticated
 7. Issues exist (and are issues, not PRs)
-8. Sequence (when ordered issues is on)
+8. Sequence — when `ordered_issues` is on, no open issue with a smaller number precedes this delivery
 9. PR exists, open or merged, head matches the context branch, same repository
 10. PR body closes every bound issue
 11. Every required check is green at the PR head commit
 
-Outcomes:
+Gates short-circuit across gates; within a gate, every failure is collected and reported.
 
-- All evidence gathered, ≥1 gate failed → **rejected** (exit 1) with complete evidence
-- Evidence could not be gathered → **unknown** (exit 3) — never `accepted`
-- Every gate passed with evidence → **accepted** (exit 0)
+## Fail-closed
 
-Consequences: `finish` offline can return `unknown`, never `accepted`; a dirty working tree never fails acceptance (acceptance is about the PR head, not local edits); a draft PR always fails (`pr_draft`).
+Every piece of evidence is either gathered successfully or it is a failure — there is no silent skip.
+
+- All evidence gathered, at least one gate failed → **rejected** (exit 1) with complete evidence.
+- Evidence could not be gathered (missing/invalid record or policy, no provider CLI, no auth, transport error, not a git repo) → **unknown** (exit 3).
+- Every gate passed with evidence → **accepted** (exit 0). Nothing else.
+
+Consequences worth knowing:
+
+- `specgit finish` (alias `accept`) offline can return `unknown`, never `accepted`. Acceptance requires the provider by design.
+- A dirty working tree is reported as evidence but never fails acceptance — acceptance is about the PR head, not your local edits.
+- If your local HEAD differs from the PR head, you get an informational `local_head_stale` warning; checks are evaluated at the **PR head commit**, because that is what will be merged.
 
 ## What SpecGit deliberately is not
 
-Not a spec framework (no proposal/task artifacts), not a git wrapper (reads facts, never rewrites history), not an issue tracker or CI system (verifies against your forge and existing CI), not a plugin platform.
+- Not a spec framework: there are no proposal, spec, design, or task artifacts.
+- Not a git wrapper: it reads git facts; it never rewrites history or touches your branches.
+- Not an issue tracker or CI system: it verifies against the forge and your existing CI.
+- Not a plugin platform: `init` creates only the policy and harness.
 
 ---
 
-# 核心概念
-
-SpecGit 的核心理念：
-
-```text
-证据而非断言    —— 验收结论从 git、PR、CI 事实推导
-fail-closed    —— 无法验证的一律是 "unknown"，绝不 "accepted"
-git 即契约     —— 分支、PR、检查就是交付物本身
-```
-
-SpecGit 不管理计划、规格或任务清单。当它审视你的工作时，工作已经以分支、issue、PR 和 CI 检查的形式存在。它唯一的职责是凭真实证据验证交付是否完成。
-
-## 三层文件模型
-
-SpecGit 的全部文件足迹分三层：
-
-| 层级 | 文件 | 是否提交 |
-| --- | --- | --- |
-| **权威文件** | `spec_git/policy.yaml`（必需检查项，`init` 创建）、`.specgit.yaml`（本次交付的绑定，`issue` 创建）、可选 `spec_git/providers.yaml`（声明的 GitLab 主机） | 是 |
-| **派生护栏** | `.github/workflows/specgit-accept.yml`（`SpecGit Acceptance` 任务）和 `AGENTS.md`/`CLAUDE.md` 中的受管区块 —— 用 `init --force` 重新生成，切勿手工编辑 | 是 |
-| **本地集成** | 守卫 hooks（`.git/hooks/pre-push`、`.opencode/hooks/*`）和 `setup` 入口 —— agent 便利设施，非破坏性合并，不作为验收输入 | 自定 |
-
-没有产物目录、缓存或全局存储。结论永不持久化 —— 每次运行都重新计算，因此任何状态都无法自证为完成。
-
-## 交付绑定
-
-每次交付是一个聚合体，声明在记录文件 `.specgit.yaml` 中：
-
-| 部分 | 含义 |
-| --- | --- |
-| Delivery | kebab-case 标识（如 `add-login-flow`） |
-| 执行上下文 | 分支，或 linked worktree 加分支 —— 评估时始终从**实际 git 状态**解析 |
-| Issues | 本次交付关闭的 1..N 个 forge issue 编号 |
-| Pull request | 恰好一个合并该交付的 PR（或 MR） |
-| 必需检查 | 必须在 PR head 通过的 CI 检查名（来自策略） |
-
-一个 PR 可以关闭 N 个 issue（`Closes #123`、`Fixes #124` 等）。每个绑定的 issue 都必须被 PR 的关闭引用关闭 —— 缺少任何一个都会验收失败，并列出缺失的编号。
-
-## 一个 issue = 一个可独立验证的 WHY
-
-范围的基本单位是 issue：每个 issue 必须能凭自身证据独立验证。如果一个交付物无法独立验证，绑定前先拆分。一次交付把 N 个 issue 绑定到一个关闭它们的 PR。
-
-## Fail-closed 验收
-
-交付状态 —— `unbound`、`draft`、`bound`、`accepted`、`rejected`、`unknown` —— 每次调用都重新计算，永不存储。评估按顺序运行十一个门禁，从最廉价的本地事实到实时 forge 证据：
-
-1. 记录存在且有效
-2. 策略存在且有效
-3. 完整性（≥1 个 issue，恰好 1 个 PR）
-4. 上下文与实际 git 匹配
-5. Origin 能解析为 forge 仓库
-6. Provider 可达且已认证
-7. Issues 存在（且是 issue 而非 PR）
-8. 顺序性（开启 ordered issues 时）
-9. PR 存在、open 或 merged、head 与上下文分支一致、同一仓库
-10. PR 正文关闭每个绑定的 issue
-11. 每个必需检查在 PR head commit 上为绿
-
-结果：
-
-- 证据全部收集、至少一个门禁失败 → **rejected**（退出 1），附完整证据
-- 证据无法收集 → **unknown**（退出 3）—— 绝不 `accepted`
-- 所有门禁凭证据通过 → **accepted**（退出 0）
-
-推论：离线运行 `finish` 可能返回 `unknown`，但绝不返回 `accepted`；脏工作区不会导致验收失败（验收针对 PR head，不是本地改动）；draft PR 必然失败（`pr_draft`）。
-
-## SpecGit 刻意不做的事
-
-不是规格框架（没有提案/任务产物），不是 git 封装（只读事实，不改写历史），不是 issue 跟踪器或 CI 系统（对着你的 forge 和现有 CI 做验证），不是插件平台。
+Chinese version: [Concepts-zh](Concepts-zh)

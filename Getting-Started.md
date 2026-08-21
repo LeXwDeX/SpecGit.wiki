@@ -1,133 +1,118 @@
 # Getting Started
 
-From zero to your first **accepted** delivery.
+From zero to your first **accepted** delivery. For the command details see the [CLI Reference](CLI-Reference); for the underlying model see [Concepts](Concepts).
 
 ## Prerequisites
 
-- **Node.js ≥ 20.19.0** (`node --version`)
-- **git** — SpecGit only runs inside a git repository, at its root
-- **GitHub CLI `gh`** authenticated for GitHub repos: `gh auth login` then `gh auth status`
-- **GitLab CLI `glab`** ≥ 1.113.0, per-host authenticated, only for a declared self-managed GitLab origin: `glab auth login --hostname <host>`
+- **Node.js ≥ 20.19.0** — check with `node --version`
+- **git** — SpecGit verifies deliveries against a real repository; it will not run outside one
+- **`gh`** (GitHub) — authenticated: `gh auth login`, verify with `gh auth status`
+- **`glab` ≥ 1.113.0** (declared self-managed GitLab only) — per-host auth: `glab auth login --hostname git.example.com`
+
+The forge CLI is the provider seam: SpecGit reads issues, pull requests, and check runs through `gh` or `glab`. No tokens are read, echoed, or persisted by SpecGit itself — it relies on your existing authentication.
 
 ## Install
 
 ```bash
 npm install -g specgit
 specgit --version
+specgit doctor --json     # probe the environment; exit 0 = ready
 ```
 
-(pnpm users: `pnpm add -g specgit` installs the same package globally.)
-
-Verify the environment:
+## The loop in one screen
 
 ```bash
-specgit doctor --json
-```
+# one-time, per repository
+specgit init            # auto-detects required checks (empty list when no CI exists)
 
-`doctor` probes in order: git available → inside a repository → `origin` parses to a forge repository (or declared GitLab host) → the matching forge CLI present and authenticated → `spec_git/policy.yaml` exists. Exit `0` = all green; exit `3` names the failing probe and its fix.
-
-## Initialize (once per repository)
-
-On the default branch:
-
-```bash
-specgit init
-specgit setup        # install agent entry points (commands/skills)
-specgit doctor       # all probes green?
-```
-
-`specgit init` creates the policy `spec_git/policy.yaml` — the required CI check names, auto-detected from your CI files — and generates the harness: the `SpecGit Acceptance` workflow (`.github/workflows/specgit-accept.yml`) and the managed agent block in `AGENTS.md`. For a self-managed GitLab origin add `--gitlab-host <hostname>`; the declaration persists to `spec_git/providers.yaml`. For Chinese generated text add `--language zh`. Commit the harness on a branch and open a PR.
-
-```yaml
-# spec_git/policy.yaml
-version: 1
-required_checks:
-  - "Build"
-```
-
-## Your first delivery
-
-```bash
-# 1. One command bootstraps everything: issues, branch, draft PR, record
+# per delivery: one command bootstraps issues, branch, draft PR, record
 specgit issue "feat: add login flow"
 
-# 2. Work on the created branch, push; CI runs on the PR,
-#    including the SpecGit Acceptance job
-
-# 3. When checks are green, gate the merge on evidence
+# after CI (including the SpecGit Acceptance job) is green on the PR
 specgit finish
-# exit 0 → accepted (merge) · exit 1 → rejected (fix what it names) · exit 3 → cannot determine
+# exit 0 → accepted · exit 1 → rejected (evidence attached) · exit 3 → cannot determine
 ```
 
-Key facts:
+That is the entire product surface. Everything else is diagnostics and JSON. (`bind` / `unbind` / `accept` remain as script aliases.)
 
-- Each argument of `specgit issue` is one independently verifiable WHY: a quoted title creates a new issue, a pure number reuses an existing one; N arguments bind N issues to one delivery. Titles must match `<type>: <english title>` where `<type>` is one of `feat`, `fix`, `refactor`, `perf`, `docs`, `test`, `chore`, `style`, `build`, `ci`, `revert`, `security`, `deprecate`, `dogfood`.
-- The branch is named `<type>/<first-issue#>-<slug>`; the draft PR body starts with `Closes #n` for every bound issue. Keep those closing references intact.
-- Re-running `specgit issue` resumes idempotently after any mid-step failure.
-- The record `.specgit.yaml` is committed on the delivery branch; context is always resolved from live git — never hand-edit it.
-- If the PR binding is lost, `specgit pr` repairs it.
-- `specgit finish` exit `0` is the *only* definition of done. A draft PR always fails (`pr_draft`) — mark it ready first.
+## Step by step
+
+### 1. Initialize the policy and the harness
+
+On the repository's default branch:
+
+```bash
+specgit init                                  # auto-detect from CI files
+specgit init --required-check "Build"         # or name them explicitly (repeatable)
+```
+
+With no arguments the check names are auto-detected from the repository's CI files (GitHub workflow job names, GitLab CI job keys). A repository with no CI at all gets an empty list — the `SpecGit Acceptance` job itself is then the gate.
+
+This creates the policy `spec_git/policy.yaml` and generates the harness: the acceptance workflow `.github/workflows/specgit-accept.yml` (runs `specgit finish --json` on every PR) and the managed agent block in `AGENTS.md`. Re-running `init` refreshes the harness idempotently and never touches an existing policy; `specgit init --force` rebuilds both.
+
+### 2. Bootstrap the delivery with one command
+
+```bash
+specgit issue "feat: add login flow"
+```
+
+Each argument is one independently verifiable WHY: a quoted title creates a new issue; a pure number reuses an existing one. N arguments bind N issues to **one** delivery. The command creates the branch `feat/<first-issue#>-<slug>`, opens a draft PR whose body contains `Closes #n` for every bound issue, writes `.specgit.yaml`, commits, and pushes. Re-running the same command resumes after any failure between steps — it is idempotent.
+
+The record (`.specgit.yaml`, committed on the delivery branch):
+
+```yaml
+version: 1
+delivery: add-login-flow
+context:
+  kind: branch
+  branch: feat/123-add-login-flow
+issues: [123]
+pr: 42
+```
+
+Rules that matter:
+
+- One issue = one independently verifiable WHY; if a deliverable cannot be verified on its own evidence, split it before binding.
+- New titles must match `<type>: <english title>`; `<type>` comes from a fixed whitelist (`feat`, `fix`, `refactor`, `perf`, `docs`, `test`, `chore`, `style`, `build`, `ci`, `revert`, `security`, `deprecate`, `dogfood`).
+- `context` is filled in automatically from live git — never hand-edit it.
+
+### 3. Work, push, and keep the closing refs
+
+Work on the branch the bootstrap created. The PR body must close **every** bound issue with a closing reference:
+
+```markdown
+Closes #123
+```
+
+Supported forms: `Closes #123`, `owner/repo#123`, and full issue URLs, with any closing keyword (`closes`, `fixes`, `resolves`, and tense variants). Missing references produce `closing_refs_incomplete` at acceptance. If the PR binding is ever lost, `specgit pr` auto-discovers the PR by head branch and repairs the record.
+
+### 4. Pass the required checks
+
+Your CI must produce checks whose names exactly match `required_checks`, reported on the PR head commit — including the generated `SpecGit Acceptance` job. A draft PR always fails the verdict (`pr_draft`): mark it ready for review before finishing — `gh pr ready <number>` on GitHub, `glab mr update <number> --ready` on GitLab.
+
+### 5. Finish
+
+```bash
+specgit finish
+```
+
+SpecGit re-reads the record and policy, probes live git, and asks the forge (via `gh` or `glab`) for issue, PR, and check evidence. Every gate either passes with evidence or fails with a code and a fix. Exit `0` means **accepted**: the delivery is bound, every issue is closed by the PR, and every required check is green at the PR head.
+
+## Where things live
+
+SpecGit's entire footprint is three tiers of files:
+
+| Tier | Path | What it is | Committed? |
+| --- | --- | --- | --- |
+| Authoritative | `spec_git/policy.yaml` | The project's required-checks policy (created by `init`) | Yes |
+| Authoritative | `.specgit.yaml` | This delivery's binding record (created by `issue`) | Yes, on the delivery branch |
+| Authoritative | `spec_git/providers.yaml` | Optional platform declaration (declared GitLab host) | Yes |
+| Derived harness | `.github/workflows/specgit-accept.yml` | The generated acceptance gate — regenerate with `init --force` | Yes |
+| Derived harness | `AGENTS.md` / `CLAUDE.md` managed block | The generated agent contract between the `specgit` markers | Yes |
+| Local integration | Guard hooks, `setup` entry points | Machine-local wiring, merged non-destructively | Your choice |
+
+There are no artifact folders, no stores, no caches. Verdicts are never stored — they are computed on every run.
 
 ---
 
-# 快速开始
-
-从零到第一次 **accepted（验收通过）** 的交付。
-
-## 前置条件
-
-- **Node.js ≥ 20.19.0**（`node --version`）
-- **git** —— SpecGit 只在 git 仓库根目录内运行
-- GitHub 仓库需要已认证的 **GitHub CLI `gh`**：先 `gh auth login`，再 `gh auth status`
-- 仅当 origin 是声明过的自建 GitLab 时，需要 **GitLab CLI `glab`** ≥ 1.113.0 并按主机认证：`glab auth login --hostname <host>`
-
-## 安装
-
-```bash
-npm install -g specgit
-specgit --version
-```
-
-（pnpm 用户：`pnpm add -g specgit` 全局安装的是同一个包。）
-
-验证环境：
-
-```bash
-specgit doctor --json
-```
-
-`doctor` 按顺序探测：git 可用 → 位于仓库内 → `origin` 能解析为 forge 仓库（或声明的 GitLab 主机）→ 对应的 forge CLI 已安装且已认证 → `spec_git/policy.yaml` 存在。退出码 `0` = 全部通过；`3` 会指出失败的探测项及修复方法。
-
-## 初始化（每个仓库一次）
-
-在默认分支上：
-
-```bash
-specgit init
-specgit setup        # 安装 agent 入口（commands/skills）
-specgit doctor       # 探测全绿？
-```
-
-`specgit init` 创建策略文件 `spec_git/policy.yaml`（必需的 CI 检查名，从 CI 文件自动检测），并生成验收护栏：`SpecGit Acceptance` 工作流（`.github/workflows/specgit-accept.yml`）和 `AGENTS.md` 中的受管 agent 区块。自建 GitLab origin 请加 `--gitlab-host <hostname>`，声明会持久化到 `spec_git/providers.yaml`；需要中文生成文本请加 `--language zh`。把生成的文件提交到分支并开一个 PR。
-
-## 第一次交付
-
-```bash
-# 1. 一条命令完成引导：创建 issue、分支、draft PR、记录文件
-specgit issue "feat: add login flow"
-
-# 2. 在创建的分支上工作并 push；CI 会在 PR 上运行，包括 SpecGit Acceptance 任务
-
-# 3. 检查全绿后，用证据门禁验收
-specgit finish
-# 退出码 0 → accepted（可合并）· 1 → rejected（按提示修复）· 3 → 无法判定
-```
-
-要点：
-
-- `specgit issue` 的每个参数都是一个可独立验证的 WHY：带引号的标题创建新 issue，纯数字复用已有 issue；N 个参数绑定 N 个 issue 到同一次交付。标题必须符合 `<type>: <english title>`，`<type>` 取 `feat`、`fix`、`refactor`、`perf`、`docs`、`test`、`chore`、`style`、`build`、`ci`、`revert`、`security`、`deprecate`、`dogfood` 之一。
-- 分支命名为 `<type>/<first-issue#>-<slug>`；draft PR 正文以每个绑定 issue 的 `Closes #n` 开头，务必保留这些关闭引用。
-- 中途失败后重新运行 `specgit issue` 会幂等地续跑。
-- 记录文件 `.specgit.yaml` 提交在交付分支上；执行上下文始终从实际 git 状态解析，不要手工编辑。
-- PR 绑定丢失时用 `specgit pr` 修复。
-- `specgit finish` 退出码 `0` 是"完成"的唯一标准。Draft PR 必然失败（`pr_draft`），先标记为 ready。
+Chinese version: [Getting-Started-zh](Getting-Started-zh)
