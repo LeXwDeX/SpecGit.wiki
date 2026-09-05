@@ -1,118 +1,71 @@
 # Getting Started
 
-From zero to your first **accepted** delivery. For the command details see the [CLI Reference](CLI-Reference); for the underlying model see [Concepts](Concepts).
+## Install and initialize
 
-## Prerequisites
-
-- **Node.js ≥ 20.19.0** — check with `node --version`
-- **git** — SpecGit verifies deliveries against a real repository; it will not run outside one
-- **`gh`** (GitHub) — authenticated: `gh auth login`, verify with `gh auth status`
-- **`glab` ≥ 1.113.0** (declared self-managed GitLab only) — per-host auth: `glab auth login --hostname git.example.com`
-
-The forge CLI is the provider seam: SpecGit reads issues, pull requests, and check runs through `gh` or `glab`. No tokens are read, echoed, or persisted by SpecGit itself — it relies on your existing authentication.
-
-## Install
+Use Node.js `>=20.19`, Git, and an authenticated forge CLI. Run repository
+commands in the project you intend to adopt.
 
 ```bash
-npm install -g specgit
+npm install -g specgit@latest
 specgit --version
-specgit doctor --json     # probe the environment; exit 0 = ready
+gh auth status
+specgit init
+specgit setup
 ```
 
-## The loop in one screen
+For GitLab, authenticate `glab` for the exact host and initialize with
+`specgit init --gitlab-host gitlab.example.com`. See [GitLab Support](GitLab-Support).
+Review detected check names; repeat `--required-check` when naming them explicitly.
+An intentionally empty list means no business-CI requirements, while the platform
+acceptance integration remains the gate. Never make the acceptance job wait on itself.
 
-```bash
-# one-time, per repository
-specgit init            # auto-detects required checks (empty list when no CI exists)
+Init writes shared integration assets and local hooks. Review those changes
+before sharing them. Automatic merge defaults to **no**; only the user's explicit
+yes enables it. Agent entry points installed by `setup` are local conveniences.
 
-# per delivery: one command bootstraps issues, branch, draft PR, record
-specgit issue "feat: add login flow"
-
-# after CI (including the SpecGit Acceptance job) is green on the PR
-specgit finish
-# exit 0 → accepted · exit 1 → rejected (evidence attached) · exit 3 → cannot determine
-```
-
-That is the entire product surface. Everything else is diagnostics and JSON. (`bind` / `unbind` / `accept` remain as script aliases.)
-
-## Step by step
-
-### 1. Initialize the policy and the harness
-
-On the repository's default branch:
-
-```bash
-specgit init                                  # auto-detect from CI files
-specgit init --required-check "Build"         # or name them explicitly (repeatable)
-```
-
-With no arguments the check names are auto-detected from the repository's CI files (GitHub workflow job names, GitLab CI job keys). A repository with no CI at all gets an empty list — the `SpecGit Acceptance` job itself is then the gate.
-
-This creates the policy `spec_git/policy.yaml` and generates the harness: the acceptance workflow `.github/workflows/specgit-accept.yml` (runs `specgit finish --json` on every PR) and the managed agent block in `AGENTS.md`. Re-running `init` refreshes the harness idempotently and never touches an existing policy; `specgit init --force` rebuilds both.
-
-### 2. Bootstrap the delivery with one command
+## Deliver
 
 ```bash
 specgit issue "feat: add login flow"
-```
-
-Each argument is one independently verifiable WHY: a quoted title creates a new issue; a pure number reuses an existing one. N arguments bind N issues to **one** delivery. The command creates the branch `feat/<first-issue#>-<slug>`, opens a draft PR whose body contains `Closes #n` for every bound issue, writes `.specgit.yaml`, commits, and pushes. Re-running the same command resumes after any failure between steps — it is idempotent.
-
-The record (`.specgit.yaml`, committed on the delivery branch):
-
-```yaml
-version: 1
-delivery: add-login-flow
-context:
-  kind: branch
-  branch: feat/123-add-login-flow
-issues: [123]
-pr: 42
-```
-
-Rules that matter:
-
-- One issue = one independently verifiable WHY; if a deliverable cannot be verified on its own evidence, split it before binding.
-- New titles must match `<type>: <english title>`; `<type>` comes from a fixed whitelist (`feat`, `fix`, `refactor`, `perf`, `docs`, `test`, `chore`, `style`, `build`, `ci`, `revert`, `security`, `deprecate`, `dogfood`).
-- `context` is filled in automatically from live git — never hand-edit it.
-
-### 3. Work, push, and keep the closing refs
-
-Work on the branch the bootstrap created. The PR body must close **every** bound issue with a closing reference:
-
-```markdown
-Closes #123
-```
-
-Supported forms: `Closes #123`, `owner/repo#123`, and full issue URLs, with any closing keyword (`closes`, `fixes`, `resolves`, and tense variants). Missing references produce `closing_refs_incomplete` at acceptance. If the PR binding is ever lost, `specgit pr` auto-discovers the PR by head branch and repairs the record.
-
-### 4. Pass the required checks
-
-Your CI must produce checks whose names exactly match `required_checks`, reported on the PR head commit — including the generated `SpecGit Acceptance` job. A draft PR always fails the verdict (`pr_draft`): mark it ready for review before finishing — `gh pr ready <number>` on GitHub, `glab mr update <number> --ready` on GitLab.
-
-### 5. Finish
-
-```bash
+# Implement, run applicable checks, commit, and push.
+gh pr ready <number>                 # GitLab: glab mr update <number> --ready
 specgit finish
 ```
 
-SpecGit re-reads the record and policy, probes live git, and asks the forge (via `gh` or `glab`) for issue, PR, and check evidence. Every gate either passes with evidence or fails with a code and a fix. Exit `0` means **accepted**: the delivery is bound, every issue is closed by the PR, and every required check is green at the PR head.
+One issue describes one independently verifiable WHY. A title creates an issue;
+a number reuses one. Several arguments may bind several issues to one PR/MR.
+New titles need a supported `<type>:` prefix; project policy controls language
+and validation. For a Chinese title, supply an ASCII delivery name, for example
+`specgit issue "docs: 更新简介" --delivery refresh-introduction`.
 
-## Where things live
+Supply `--body-file` per new issue and `--pr-body-file` when selected body rules
+require complete content at creation. Preserve every `Closes #n` reference.
+Re-run the same bootstrap to resume an interruption without creating duplicates.
 
-SpecGit's entire footprint is three tiers of files:
+Exit `0` means accepted. `finish` does not merge or close issues. Enabled
+completion automation continues after CI; `specgit pr --merge` is its recovery
+command. Without automation, follow the team's authorized merge process.
+Confirm merge and all issue closures before reporting completed.
 
-| Tier | Path | What it is | Committed? |
-| --- | --- | --- | --- |
-| Authoritative | `spec_git/policy.yaml` | The project's required-checks policy (created by `init`) | Yes |
-| Authoritative | `.specgit.yaml` | This delivery's binding record (created by `issue`) | Yes, on the delivery branch |
-| Authoritative | `spec_git/providers.yaml` | Optional platform declaration (declared GitLab host) | Yes |
-| Derived harness | `.github/workflows/specgit-accept.yml` | The generated acceptance gate — regenerate with `init --force` | Yes |
-| Derived harness | `AGENTS.md` / `CLAUDE.md` managed block | The generated agent contract between the `specgit` markers | Yes |
-| Local integration | Guard hooks, `setup` entry points | Machine-local wiring, merged non-destructively | Your choice |
+For prose-only work, review relevant content and use lightweight checks. Product
+builds and repeated code reviews are unnecessary. See [Team Workflow](Team-Workflow).
 
-There are no artifact folders, no stores, no caches. Verdicts are never stored — they are computed on every run.
+## Upgrade and refresh
 
----
+Updating the package and refreshing a repository are separate operations:
 
-Chinese version: [Getting-Started-zh](Getting-Started-zh)
+```bash
+npm install -g specgit@latest
+specgit --version
+specgit init --force --no-protect
+specgit setup --tool all
+specgit status --json
+```
+
+Review the diff before committing shared assets. Consult the
+[installation guide](https://github.com/LeXwDeX/SpecGit/blob/main/docs/installation.md)
+for ownership conflicts and an intentional committed-authoritative `--no-ignore`
+setup. Use `doctor` only for a reported prerequisite or provider problem.
+The explicit sequence above refreshes the repository after a package upgrade.
+
+[CLI Reference](CLI-Reference) · [中文](Getting-Started-zh)

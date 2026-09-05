@@ -1,62 +1,49 @@
 # Team Workflow
 
-Everything in SpecGit works identically for one person or twenty. What changes on a team is coordination: whose policy is authoritative, how a delivery maps onto branches and PRs, and what review actually reviews.
+## Agree on the policy
 
-## One delivery = one branch + N issues + one PR + required checks
+`spec_git/policy.yaml` records the team's exact required-check names and optional
+language, labels, templates, body validation, and merge automation. The fields
+`validation.titles`, `validation.labels`, and `validation.bodies` enable their
+respective rules. Policy is reviewed as a team contract; do not weaken a correct
+check to turn a failed delivery green.
 
-That aggregate is the team's unit of work and the unit of acceptance:
+Use a stable verification aggregate that succeeds only when all applicable work
+passes. An intentionally empty required-check list means no business CI; the
+platform acceptance integration remains. On GitHub, require SpecGit Acceptance
+through branch protection and keep it out of its own `required_checks` list.
 
-- **Branch or worktree.** The delivery happens on one branch; parallel checkouts (worktrees) on that branch are equivalent. No delivery ever spans branches.
-- **Issues.** Everything the delivery is "for" is an issue number in the record — one or many. The issues carry intent and scope; SpecGit only verifies they exist and are closed by the PR.
-- **One PR.** The delivery merges through exactly one pull request. Its body's closing references are the contractual link back to the issues.
-- **Required checks.** The policy is the shared definition of "CI passed" — one list of check names, enforced by branch protection and by SpecGit identically.
+## Match work to verification
 
-## The policy is the team contract
+| Change | Appropriate work |
+| --- | --- |
+| README, Wiki, or ordinary manual guidance | One relevant content review and lightweight checks |
+| CLI, generator, schema, executable workflow, or distributed skill | Applicable product tests and review |
+| Mixed documentation and source | Product verification for the complete delivery |
+| Explicitly authorized package release | Release gates in addition to delivery checks |
 
-`spec_git/policy.yaml` is committed on the default branch and reviewed like code:
+In SpecGit's source repository, prose-only work runs
+`node scripts/ci-metadata-check.mjs`; it does not build the product or enter
+repeated code-review rounds. Lightweight remote metadata validation and acceptance
+still protect merge. Adopting projects define their own business-CI scope.
+Keep unrelated dirty files and speculative improvements outside a small edit.
 
-- Adding a required check (say, a new security scan) is a PR that changes the policy **and** the branch-protection settings together. After it merges, every delivery must pass the new check before acceptance.
-- Removing a required check is equally deliberate — SpecGit fails closed on an empty list, so nobody can silently turn acceptance into a no-op.
+## Deliver and close
 
-## A delivery's lifecycle
+Start or reuse one issue per independently verifiable WHY, keep the PR/MR body
+complete, preserve every closing reference, and push the final reviewed change.
+Mark the request ready, then obtain `specgit finish --json` acceptance on its
+current head. Pending checks are a wait state. An ordinary documentation edit
+does not authorize an npm release.
 
-```text
-issue(s) filed --> specgit issue (branch + draft PR + record) --> commits --> push
-                                                                                   |
-        specgit finish <--- closing refs + green checks <--------------------------+
-              |
-              |-- accepted --> merge --> specgit unbind (or delete .specgit.yaml)
-              |-- rejected --> fix what the gates named, re-run finish
-              +-- unknown  --> fix record/policy/auth, re-run finish
-```
+Only the user can enable automatic merge and choose its target. Once enabled,
+the trusted completion workflow continues after CI; `specgit pr --merge --json`
+recovers an interrupted completion using fresh evidence. Confirm merge before
+closing issues. Confirm every issue closure before reporting completed.
 
-The record (`.specgit.yaml`) is committed on the delivery branch, so the binding travels with the work: anyone who checks the branch out — including worktrees on their own machine — can run `specgit status` and `specgit finish` and get the same verdict.
+Create a repair issue for an independently confirmed terminal delivery failure;
+reuse an existing issue for the same cause. Draft requests, pending CI, and
+superseded heads do not justify new repair work. Pre-existing unrelated defects
+are reported separately rather than silently expanding the requested change.
 
-## The PR flow
-
-1. `specgit issue "<type>: <title>"` creates the issues, the branch, and the **draft** PR with the deterministic scaffold (`Closes #n` for every bound issue, then Why / What changed / Evidence / Checklist).
-2. Fill in the scaffold sections as you deliver. The placeholders are advisory — the closing references are the only body gate. The PR body is written once at creation; no SpecGit command edits an existing PR body, and the repository's own PR template is never read.
-3. A draft PR always fails the verdict (`pr_draft`): before `specgit finish`, mark it ready for review — `gh pr ready <number>` on GitHub, `glab mr update <number> --ready` on GitLab.
-4. The CI gate (`.github/workflows/specgit-accept.yml`) runs `specgit finish --json` on every PR. Keep the `Closes #n` references intact; after changing the PR body, head branch, or CI, re-run `specgit finish`.
-5. Finish with `specgit finish` locally: exit `0` is the only "done". Exit `1` = fix what the gates named; exit `3` = fix the environment first (`specgit doctor`). Never weaken `spec_git/policy.yaml` to make a verdict pass.
-
-## What review reviews
-
-Acceptance answers "is the delivery complete and verified?" Review answers "should this delivery exist at all?" Reviewers therefore look at:
-
-1. The linked issues (from the record's `issues`) — is this the right scope?
-2. The diff — the usual engineering review.
-3. The binding itself — does the PR really close those issues? Is the context branch the one being reviewed?
-
-SpecGit removes the bookkeeping from review (no task checklists to audit, no artifact status to trust) and leaves the substance.
-
-## Conventions that work well
-
-- **Branch naming.** Anything works; `<type>/<issue>-<slug>` (e.g. `fix/124-flaky-tests`) keeps the context self-describing and matches worktree labels.
-- **Bind early, complete later.** A record with issues but no PR is a valid draft; `specgit status` shows it as such. Binding early makes the delivery discoverable.
-- **Re-run `finish` after every CI run.** The verdict is a fact about *now*; treat it like that in conversation ("accept was green as of the last push").
-- **Delete the record after merge.** `specgit unbind --yes` keeps merged branches clean if they linger; the binding has already done its job at merge time.
-
----
-
-Chinese version: [Team-Workflow-zh](Team-Workflow-zh)
+[Team contract](https://github.com/LeXwDeX/SpecGit/blob/main/docs/team-workflow.md) · [中文](Team-Workflow-zh)

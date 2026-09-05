@@ -1,62 +1,40 @@
-# 团队协作流程
+# 团队工作流
 
-SpecGit 的一切对一个人或二十个人都一样有效。团队场景下变化的是协调：谁的策略是权威的、一次交付如何映射到分支与 PR、评审到底评审什么。
+## 约定项目策略
 
-## 一次交付 = 一个分支 + N 个 issue + 一个 PR + 必需检查
+`spec_git/policy.yaml` 保存团队要求的精确 check 名称，以及可选语言、标签、模板、
+正文校验和合并自动化。`validation.titles`、`validation.labels`、
+`validation.bodies` 分别启用对应规则。策略属于团队契约，不能为了让失败变绿而
+削弱原本正确的检查。
 
-这个聚合既是团队的工作单元，也是验收单元：
+可使用稳定的检查汇总名称，只有所有适用工作通过时才能成功。有意为空的必需检查
+列表表示不要求业务 CI，平台验收仍保留。GitHub 通过分支保护要求 SpecGit Acceptance，
+不要把它加入自己的 `required_checks`，造成自我等待。
 
-- **分支或 worktree。** 交付发生在一个分支上；该分支上的并行检出（worktree）等价。任何交付都不跨分支。
-- **Issues。** 交付"为了什么"全部是记录里的 issue 编号 —— 一个或多个。issue 承载意图与范围；SpecGit 只验证它们存在且被 PR 关闭。
-- **一个 PR。** 交付恰好通过一个 pull request 合并。其正文中的关闭引用是回到 issues 的契约性链接。
-- **必需检查。** 策略是"CI 通过"的共同定义 —— 一份检查名列表，由分支保护和 SpecGit 以同样方式执行。
+## 按改动选择验证
 
-## 策略即团队契约
+| 改动 | 适用工作 |
+| --- | --- |
+| README、Wiki 或普通手写指导 | 一次相关内容复查与轻量检查 |
+| CLI、生成器、schema、可执行 workflow 或分发 skill | 适用的产品测试与评审 |
+| 文档与程序混合 | 按完整交付执行产品验证 |
+| 已明确授权的软件包发布 | 在交付检查之外执行发布门禁 |
 
-`spec_git/policy.yaml` 提交在默认分支上，像代码一样评审：
+SpecGit 源仓库的纯说明修改使用 `node scripts/ci-metadata-check.mjs`，不构建产品，
+也不进入反复代码评审。合并前仍保留轻量远程元数据检查与验收。接入项目自行决定
+业务 CI 范围。小修改应排除已有的无关脏文件和顺手扩展的改进。
 
-- 新增一个必需检查（比如新的安全扫描）是一个 PR，同时修改策略**和**分支保护设置。合并后，每次交付都必须通过新检查才能被验收。
-- 移除必需检查同样审慎 —— SpecGit 对空列表 fail-closed，因此没有人能悄悄把验收变成空操作。
+## 交付与收尾
 
-## 交付生命周期
+每个可独立验证的 WHY 创建或复用一个 Issue，补全 PR/MR 正文，保留全部关闭引用，
+然后推送最终复查过的改动。将请求标记为可评审，再对当前 head 执行
+`specgit finish --json`。等待中的检查只需等待，普通文档修改不代表授权 npm 发布。
 
-```text
-issue 创建 --> specgit issue（分支 + 草稿 PR + 记录）--> 提交 --> 推送
-                                                                            |
-        specgit finish <--- 关闭引用 + 检查全绿 <---------------------------+
-              |
-              |-- 通过 --> 合并 --> specgit unbind（或删除 .specgit.yaml）
-              |-- 拒绝 --> 按关卡指出的问题修复，重新运行 finish
-              +-- 未知 --> 修复记录/策略/认证，重新运行 finish
-```
+自动合并及目标分支只能由用户决定。启用后，可信完成工作流在 CI 后继续；
+`specgit pr --merge --json` 以最新证据恢复中断的收尾。确认合并后才能关闭 Issue，
+确认所有 Issue 关闭后才能报告完成。
 
-记录（`.specgit.yaml`）提交在交付分支上，绑定随工作一起流动：任何检出该分支的人 —— 包括在自己机器上的 worktree —— 都能运行 `specgit status` 和 `specgit finish`，得到同样的结论。
+对已确认的独立终态故障创建修复 Issue，同一原因复用已有条目。草稿请求、等待中
+的 CI 和已过时 head 不构成新修复任务。原有无关缺陷应单独说明，不能自动扩大本次修改。
 
-## PR 流程
-
-1. `specgit issue "<type>: <title>"` 创建 issues、分支和**草稿** PR，正文为确定性脚手架（每个绑定 issue 一行 `Closes #n`，然后是 Why / What changed / Evidence / Checklist 小节）。
-2. 交付过程中填写脚手架各小节。占位符是建议性的 —— 关闭引用是唯一的正文关卡。PR 正文在创建时写入一次；没有任何 SpecGit 命令会编辑已有 PR 正文，仓库自己的 PR 模板也从不被读取。
-3. 草稿 PR 永远无法通过验收（`pr_draft`）：运行 `specgit finish` 前先把 PR 标记为可评审 —— GitHub 用 `gh pr ready <number>`，GitLab 用 `glab mr update <number> --ready`。
-4. CI 门禁（`.github/workflows/specgit-accept.yml`）在每个 PR 上运行 `specgit finish --json`。保持 `Closes #n` 引用完好；修改 PR 正文、头分支或 CI 之后，重新运行 `specgit finish`。
-5. 本地用 `specgit finish` 收尾：退出码 `0` 是唯一的"完成"。退出码 `1` = 按关卡指出的问题修复；退出码 `3` = 先修环境（`specgit doctor`）。绝不为了让结论通过而弱化 `spec_git/policy.yaml`。
-
-## 评审评审什么
-
-验收回答"交付是否完成且已验证？"评审回答"这个交付该不该存在？"因此评审者看的是：
-
-1. 关联的 issues（来自记录的 `issues`）—— 范围对吗？
-2. 差异 —— 常规的工程评审。
-3. 绑定本身 —— PR 真的关闭了那些 issue 吗？被评审的是不是上下文分支？
-
-SpecGit 把记账工作从评审中移除（没有任务清单要审计，没有产物状态要信任），留下实质内容。
-
-## 好用的惯例
-
-- **分支命名。** 怎么都行；`<type>/<issue>-<slug>`（如 `fix/124-flaky-tests`）让上下文自描述，并与 worktree 标签匹配。
-- **早绑定，后补全。** 只有 issues 没有 PR 的记录是合法的草稿；`specgit status` 会如实显示。早绑定让交付可被发现。
-- **每次 CI 运行后重跑 `finish`。** 结论是关于*此刻*的事实；对话中也这样对待它（"上次推送时 accept 是绿的"）。
-- **合并后删除记录。** 如果合并后的分支还留着，`specgit unbind --yes` 保持干净；绑定在合并时已经完成使命。
-
----
-
-英文版：[Team-Workflow](Team-Workflow)
+[团队契约](https://github.com/LeXwDeX/SpecGit/blob/main/docs/team-workflow.md) · [English](Team-Workflow)
