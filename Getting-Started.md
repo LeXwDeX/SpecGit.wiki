@@ -24,4 +24,6 @@ After CLI upgrades, confirm PATH selects the new binary. Migrate v1 projects
 explicitly before using v2; old `finish` and `init --force` instructions are retired.
 See the [installation guide](https://github.com/LeXwDeX/SpecGit/blob/main/docs/installation.md),
 [migration guide](https://github.com/LeXwDeX/SpecGit/blob/main/docs/migration-v2.md), and
-[native reference](https://github.com/LeXwDeX/SpecGit/blob/main/runtime/REFERENCE.md).
+[native reference](https://github.com/LeXwDeX/SpecGit/blob/main/runtime/REFERENCE.md). See
+[Upgrading Existing Projects and Agent Hooks](Upgrading-Existing-Projects) for the complete existing-project,
+host-hook, and Git-guard workflow.

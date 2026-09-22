@@ -21,4 +21,5 @@ Agent 实现和修复，平台负责检查、合并及通常的 Issue 关闭；�
 升级后确认 PATH 选择了新二进制。v1 项目必须先完成显式迁移，不能直接套用旧版 `finish` 或 `init --force`。
 参阅[安装指南](https://github.com/LeXwDeX/SpecGit/blob/main/docs/installation.md)、
 [迁移指南](https://github.com/LeXwDeX/SpecGit/blob/main/docs/migration-v2.md)和
-[命令参考](https://github.com/LeXwDeX/SpecGit/blob/main/runtime/REFERENCE.md)。
+[命令参考](https://github.com/LeXwDeX/SpecGit/blob/main/runtime/REFERENCE.md)。老项目、Agent 宿主钩子与 Git 门禁的完整步骤见
+[老项目升级与 Agent Hooks](Upgrading-Existing-Projects-zh)。
